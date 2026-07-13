@@ -110,6 +110,21 @@ function nextQuestion() {
         const total = quizData.length;
         const percentage = ((score / total) * 100).toFixed(0);
 
+        // Determine dashboard URL based on user role
+        const userStr = localStorage.getItem("loggedInUser");
+        let dashboardUrl = "user_dashboard.html";
+        let user = null;
+        if (userStr) {
+            try {
+                user = JSON.parse(userStr);
+                if (user && user.role === 'admin') {
+                    dashboardUrl = "admin_dashboard.html";
+                }
+            } catch (e) {
+                console.error("Failed to parse loggedInUser from localStorage", e);
+            }
+        }
+
         document.getElementById("question-box").classList.add("hidden");
         document.getElementById("result").classList.remove("hidden");
         document.getElementById("result").innerHTML = `
@@ -118,13 +133,11 @@ function nextQuestion() {
             <p>Percentage: <strong>${percentage}%</strong></p>
             <br>
             <button class="btn-secondary" onclick="location.reload()">Retry Quiz</button>
-            <a href="user_dashboard.html" class="btn-primary" style="display:inline-block; margin-top:15px; text-decoration:none;">Back to Dashboard</a>
+            <a href="${dashboardUrl}" class="btn-primary" style="display:inline-block; margin-top:15px; text-decoration:none;">Back to Dashboard</a>
         `;
         
         // Log to database
-        const userStr = localStorage.getItem("loggedInUser");
-        if (userStr) {
-            const user = JSON.parse(userStr);
+        if (user) {
             fetch(`${API_BASE}/submit_quiz`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
