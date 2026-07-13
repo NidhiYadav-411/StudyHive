@@ -60,16 +60,26 @@ async function initializeDatabase() {
         }
 
         // 2. Create the connection pool with the database specified
-        pool = mysql.createPool({
-            host: dbHost,
-            port: dbPort,
-            user: dbUser,
-            password: dbPassword,
-            database: dbName,
-            waitForConnections: true,
-            connectionLimit: 10,
-            queueLimit: 0
-        });
+        try {
+            pool = mysql.createPool({
+                host: dbHost,
+                port: dbPort,
+                user: dbUser,
+                password: dbPassword,
+                database: dbName,
+                waitForConnections: true,
+                connectionLimit: 10,
+                queueLimit: 0
+            });
+            // Test connection pool
+            await pool.query('SELECT 1');
+            console.log('MySQL connection pool established and verified.');
+        } catch (poolErr) {
+            console.error('MySQL database connection test failed:', poolErr.message || poolErr);
+            console.warn('FALLING BACK TO LOCAL JSON DATABASE FOR HIGH AVAILABILITY');
+            const jsonDb = require('./jsonDb');
+            pool = jsonDb.createPool();
+        }
 
         // 3. Create tables if they don't exist
         await pool.query(`
