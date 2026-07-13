@@ -351,13 +351,28 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
 
 app.get('/api/notes', async (req, res) => {
     try {
+        if (!pool) {
+            return res.status(500).json({ error: 'Database error: pool is undefined' });
+        }
         const [notes] = await pool.query(
             "SELECT * FROM Notes WHERE status = 'approved' ORDER BY uploaded_at DESC"
         );
         return res.status(200).json({ notes });
     } catch (err) {
         console.error(err);
-        return res.status(500).json({ error: 'Database error' });
+        return res.status(500).json({ 
+            error: 'Database error: ' + err.message, 
+            code: err.code,
+            sqlState: err.sqlState,
+            stack: err.stack,
+            env: {
+                MYSQL_HOST: process.env.MYSQL_HOST,
+                MYSQL_PORT: process.env.MYSQL_PORT,
+                MYSQL_USER: process.env.MYSQL_USER,
+                MYSQL_DB: process.env.MYSQL_DB,
+                hasPassword: !!process.env.MYSQL_PASSWORD
+            }
+        });
     }
 });
 
