@@ -594,20 +594,31 @@ app.post('/api/generate_quiz', async (req, res) => {
         }
         const note = notes[0];
 
-        // Resolve filepath relative to repository root
-        const absolutePath = path.join(__dirname, '..', note.filepath);
-        if (!fs.existsSync(absolutePath)) {
-            return res.status(404).json({ error: `PDF file not found on disk at ${absolutePath}` });
-        }
+        let quizArray = null;
 
-        const text = await extractTextFromPdf(absolutePath);
-        if (!text) {
-            return res.status(500).json({ error: 'Could not extract text from the file.' });
-        }
+        // Try extracting text and calling Gemini if key is present
+        if (process.env.GEMINI_API_KEY) {
+            try {
+                // Resolve filepath relative to repository root
+                const absolutePath = path.join(__dirname, '..', note.filepath);
+                let text = '';
+                if (fs.existsSync(absolutePath)) {
+                    const ext = path.extname(absolutePath).toLowerCase();
+                    if (ext === '.txt') {
+                        text = fs.readFileSync(absolutePath, 'utf8');
+                    } else if (ext === '.pdf') {
+                        text = await extractTextFromPdf(absolutePath);
+                    } else {
+                        // For other file formats, try to read as PDF text as a best-effort
+                        text = await extractTextFromPdf(absolutePath);
+                    }
+                } else {
+                    console.warn(`Note file not found on disk at: ${absolutePath}. Falling back to offline quiz pool.`);
+                }
 
-        const truncatedText = text.substring(0, 15000);
-
-        const prompt = `You are an expert university professor. Carefully read the following educational text and generate an extremely tough, in-depth, and highly conceptual 15-question multiple choice quiz. 
+                if (text && text.trim().length > 0) {
+                    const truncatedText = text.substring(0, 15000);
+                    const prompt = `You are an expert university professor. Carefully read the following educational text and generate an extremely tough, in-depth, and highly conceptual 15-question multiple choice quiz. 
 DO NOT ask surface-level questions like "What is the heading?" or "What is the title?". 
 Instead, ask applied questions, deep technical specifications, mathematical/theoretical properties, scenario-based insights, or complex correlations derived strictly from the core material in the text.
 
@@ -622,24 +633,22 @@ Each object must strictly match this format:
 TEXT:
 ${truncatedText}`;
 
-        let quizArray;
-
-        if (!process.env.GEMINI_API_KEY) {
-            console.warn('GEMINI_API_KEY is not set. Generating fallback quiz.');
-            quizArray = getFallbackQuiz(note.subject, note.topic);
-        } else {
-            try {
-                const responseText = await generateQuizWithGemini(prompt);
-                // Clean markdown block wrappers if returned
-                const quizJsonString = responseText
-                    .replace(/```json/g, '')
-                    .replace(/```/g, '')
-                    .trim();
-                quizArray = JSON.parse(quizJsonString);
-            } catch (genErr) {
-                console.warn('Gemini AI Generation failed or key rate-limited. Falling back to offline quiz pool. Error:', genErr.message || genErr);
-                quizArray = getFallbackQuiz(note.subject, note.topic);
+                    const responseText = await generateQuizWithGemini(prompt);
+                    const quizJsonString = responseText
+                        .replace(/```json/g, '')
+                        .replace(/```/g, '')
+                        .trim();
+                    quizArray = JSON.parse(quizJsonString);
+                }
+            } catch (err) {
+                console.warn('Gemini AI Generation failed or file parsing error. Falling back to offline quiz pool. Error:', err.message || err);
             }
+        }
+
+        // If Gemini failed, was not configured, or file text was empty/missing, use fallback quiz
+        if (!quizArray) {
+            console.log('Generating fallback quiz for Subject:', note.subject, 'Topic:', note.topic);
+            quizArray = getFallbackQuiz(note.subject, note.topic);
         }
 
         // Save to quizzes.json
