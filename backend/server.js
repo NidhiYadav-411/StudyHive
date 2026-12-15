@@ -17,7 +17,7 @@ app.use(express.json());
 const dbHost = process.env.MYSQL_HOST || 'localhost';
 const dbPort = parseInt(process.env.MYSQL_PORT || '3307', 10);
 const dbUser = process.env.MYSQL_USER || 'root';
-const dbPassword = process.env.MYSQL_PASSWORD || '@Nidhi21346';
+const dbPassword = process.env.MYSQL_PASSWORD || '';
 const dbName = process.env.MYSQL_DB || 'studyhive';
 
 // Set up upload folder
@@ -68,17 +68,24 @@ async function initializeDatabase() {
                 password: dbPassword,
                 database: dbName,
                 waitForConnections: true,
-                connectionLimit: 10,
-                queueLimit: 0
+                connectionLimit: 5,
+                queueLimit: 0,
+                ssl: {
+                    minVersion: 'TLSv1.2',
+                    rejectUnauthorized: true
+                }
             });
             // Test connection pool
             await pool.query('SELECT 1');
             console.log('MySQL connection pool established and verified.');
         } catch (poolErr) {
             console.error('MySQL database connection test failed:', poolErr.message || poolErr);
-            console.warn('FALLING BACK TO LOCAL JSON DATABASE FOR HIGH AVAILABILITY');
+            console.warn('FALLING BACK TO LOCAL JSON DATABASE');
+
             const jsonDb = require('./jsonDb');
             pool = jsonDb.createPool();
+
+            console.log('JSON database fallback activated.');
         }
 
         // 3. Create tables if they don't exist
@@ -248,7 +255,7 @@ async function initializeDatabase() {
         console.log('Database initialized successfully');
     } catch (err) {
         console.error('Database initialization failed:', err);
-        // Do not crash the application immediately, but log the error
+        throw err;
     }
 }
 
@@ -343,7 +350,7 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
     const status = user_id ? 'pending' : 'approved';
     const originalName = req.file.originalname;
     const filename = req.file.filename;
-    
+
     // Save relative path inside backend so it can be served or read
     const relativeFilepath = `assets/uploads/${filename}`;
 
@@ -370,8 +377,8 @@ app.get('/api/notes', async (req, res) => {
         return res.status(200).json({ notes });
     } catch (err) {
         console.error(err);
-        return res.status(500).json({ 
-            error: 'Database error: ' + err.message, 
+        return res.status(500).json({
+            error: 'Database error: ' + err.message,
             code: err.code,
             sqlState: err.sqlState,
             stack: err.stack,
@@ -403,7 +410,7 @@ app.post('/api/admin/moderate', async (req, res) => {
     if (!note_id || !action) {
         return res.status(400).json({ error: 'Missing note_id or action' });
     }
-    
+
     const conn = await pool.getConnection();
     try {
         await conn.beginTransaction();
@@ -679,12 +686,12 @@ ${truncatedText}`;
 function getYoutubeEmbedUrl(url) {
     if (!url) return '';
     if (url.includes('youtube.com/embed/')) return url;
-    
+
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
     const match = url.match(regExp);
-    
+
     const videoId = (match && match[2].length === 11) ? match[2] : null;
-    
+
     if (videoId) {
         return `https://www.youtube.com/embed/${videoId}`;
     }
@@ -801,11 +808,11 @@ app.post('/api/query', async (req, res) => {
         for (const note of notes) {
             const subjectLower = note.subject.toLowerCase();
             const topicLower = note.topic.toLowerCase();
-            
-            const isMatch = questionWords.some(word => 
+
+            const isMatch = questionWords.some(word =>
                 subjectLower.includes(word) || topicLower.includes(word)
             );
-            
+
             if (isMatch) {
                 relevantNotes.push(note);
             }
@@ -948,7 +955,7 @@ app.post('/api/admin/moderate-assignment', async (req, res) => {
     if (!assignment_id || !action) {
         return res.status(400).json({ error: 'Missing assignment_id or action' });
     }
-    
+
     const conn = await pool.getConnection();
     try {
         await conn.beginTransaction();
@@ -975,7 +982,18 @@ app.post('/api/admin/moderate-assignment', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, async () => {
-    await initializeDatabase();
-    console.log(`Server running on port ${PORT}`);
-});
+
+async function startServer() {
+    try {
+        await initializeDatabase();
+
+        app.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+        });
+    } catch (err) {
+        console.error('Server startup failed:', err);
+        process.exit(1);
+    }
+}
+
+startServer();
